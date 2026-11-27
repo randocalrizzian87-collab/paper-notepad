@@ -416,6 +416,9 @@ function setBold(b) {
 }
 boldBox.onchange = () => setBold(boldBox.checked);
 function setCaps(c) {
+  // words selected inside a note? CAPS just those (toggles)
+  const sel = noteSelection();
+  if (sel) { styleRange(sel.el, sel.s, sel.e, 'u'); syncMenu(); return; }
   state.caps = c;
   const n = live(); if (n) { n.style.textTransform = c ? 'uppercase' : ''; collect(); }
   syncMenu(); save();
@@ -1086,6 +1089,12 @@ function makeNote(t) {
     if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'b' || e.key === 'B')) {
       e.preventDefault();
       setBold(!state.bold);
+    }
+    // Caps Lock with words selected: CAPS just those words (press again to change them back).
+    // With nothing selected, Caps Lock just types capitals as normal.
+    if (e.key === 'CapsLock') {
+      const sel = noteSelection();
+      if (sel && sel.el === el) styleRange(el, sel.s, sel.e, 'u');
     }
   });
   el.addEventListener('blur', () => {
