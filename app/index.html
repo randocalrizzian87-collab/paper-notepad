@@ -1,0 +1,1115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Notepad</title>
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">
+<!-- handwriting fonts are bundled with the app, so it works offline -->
+<link rel="stylesheet" href="../node_modules/@fontsource/caveat/500.css">
+<link rel="stylesheet" href="../node_modules/@fontsource/caveat/700.css">
+<link rel="stylesheet" href="../node_modules/@fontsource/kalam/400.css">
+<link rel="stylesheet" href="../node_modules/@fontsource/kalam/700.css">
+<link rel="stylesheet" href="../node_modules/@fontsource/patrick-hand/400.css">
+<link rel="stylesheet" href="../node_modules/@fontsource/indie-flower/400.css">
+<style>
+  :root {
+    --desk: #3b3f45;
+    --menu: #2a2d31;
+    --menu-text: #e8e8e8;
+    --bind: #7a2b24;        /* the glued strip across the top of a legal pad */
+    --bind-dark: #5e1f1a;
+    --bind-text: #f6ece0;
+    --paper: #fdf6a8;
+    --rule: #8fb4d9;
+    --margin: #e07a7a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--desk);
+    font-family: system-ui, sans-serif;
+    overflow: hidden;
+  }
+
+  /* ---------- desk + pages ---------- */
+  #desk {
+    position: absolute; inset: 0;
+    overflow: auto;
+    display: flex;
+    padding: 0;
+  }
+  /* margin:auto centers the pages but still lets you scroll to every edge when zoomed in */
+  #spread { margin: auto; display: flex; gap: 3px; align-items: flex-start; }   /* thin seam between pages */
+  .slot { position: relative; flex: none; display: flex; flex-direction: column; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+  /* auto-hide: the bar floats over the top margin of the paper and fades out until you point at it */
+  body.autohide .binding {
+    position: absolute; left: 0; right: 0; top: 0;
+    opacity: 0; transition: opacity .25s;
+    border-radius: 0;
+  }
+  body.autohide .binding:hover,
+  body.autohide .binding:focus-within,
+  body.autohide .binding:has(#menu.open),
+  body.autohide.hlmode .binding { opacity: 1; }
+
+  /* binding strip: page name, menu, page controls. Fixed size so it stays readable at any zoom */
+  .binding {
+    position: sticky; top: 0; z-index: 10;
+    height: 38px; flex: none;
+    display: flex; align-items: center; gap: 6px; padding: 0 8px;
+    background: linear-gradient(to bottom, var(--bind), var(--bind-dark));
+    color: var(--bind-text);
+    border-radius: 0;
+    font-size: 14px;
+  }
+  .binding button {
+    font: inherit; height: 28px; padding: 0 9px; border-radius: 5px; cursor: pointer;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: inherit;
+    white-space: nowrap;
+  }
+  .binding button:hover, .binding button.on { background: rgba(255,255,255,.2); }
+  .pname {
+    flex: 1; min-width: 0; text-align: center;
+    font: 600 15px Georgia, serif;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    padding: 3px 8px; border-radius: 5px; cursor: text; outline: none;
+  }
+  .pname:hover { background: rgba(255,255,255,.12); }
+  .pname[contenteditable="plaintext-only"] { background: rgba(255,255,255,.95); color: #222; text-overflow: clip; }
+
+  /* wrapper reserves the scaled size; page inside is 880 tall and as wide as the window allows */
+  .pbox { position: relative; flex: none; }
+  .page {
+    position: absolute; left: 0; top: 0;
+    width: 680px; height: 880px;
+    transform-origin: 0 0;
+    background: var(--paper);
+    cursor: text;
+    overflow: hidden;
+  }
+  /* blue rules: one real element per line so none drop out when the page is scaled */
+  .rule {
+    position: absolute; left: 0; right: 0; height: 1.5px;
+    background: var(--rule); pointer-events: none;
+  }
+  /* red margin line — doubled on the yellow legal pad */
+  .page::after {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 80px; width: 0;
+    border-left: 1px solid var(--margin);
+    pointer-events: none;
+  }
+  body.yellow .page::after { width: 5px; border-right: 1px solid var(--margin); }
+  .pnum {
+    position: absolute; right: 24px; bottom: 10px;
+    font: 13px Georgia, serif; color: #999; pointer-events: none;
+  }
+
+  /* ---------- dropdown menu (hangs from the binding) ---------- */
+  #menu {
+    position: absolute; top: 100%; left: 8px; z-index: 20;
+    width: min(440px, calc(100vw - 48px));
+    display: none; flex-direction: column; gap: 12px;
+    padding: 14px 16px;
+    background: var(--menu); color: var(--menu-text);
+    border-radius: 0 0 10px 10px;
+    box-shadow: 0 10px 28px rgba(0,0,0,.45);
+    font-size: 14px; cursor: default;
+  }
+  #menu.open { display: flex; }
+  #menu .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  #menu label { display: flex; align-items: center; gap: 6px; }
+  #menu select, #menu button {
+    font: inherit; padding: 4px 8px; border-radius: 6px;
+    border: 1px solid #555; background: #3a3e44; color: var(--menu-text); cursor: pointer;
+  }
+  #menu button:hover { background: #4a4f56; }
+  #menu .caption { color: #999; font-size: 12px; min-width: 42px; }
+  .swatches { display: flex; gap: 6px; }
+  #menu .swatch {
+    width: 24px; height: 24px; border-radius: 50%; padding: 0;
+    border: 2px solid transparent;
+  }
+  #menu .swatch.on { border-color: #fff; }
+  #menu .swatch.none {
+    background: #fff linear-gradient(to top right, transparent 45%, #d33 45%, #d33 55%, transparent 55%) !important;
+  }
+  #menu input[type=checkbox] { margin: 0; cursor: pointer; accent-color: #6b9cff; }
+  .group {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    padding: 4px 10px; border: 1px solid #555; border-radius: 8px;
+  }
+  .group .sub { display: flex; gap: 10px; color: #bbb; }
+  .group.off .sub { opacity: .4; pointer-events: none; }
+  #menu #clear.armed, #menu #clear.armed:hover { background: #b3261e; border-color: #e06b63; color: #fff; }
+  #sizeLabel { min-width: 22px; text-align: center; font-weight: 600; }
+  #zoomLabel { min-width: 48px; text-align: center; cursor: pointer; }
+  .push { margin-left: auto; }
+
+  /* ---------- quick style popup ---------- */
+  #pop {
+    position: fixed; z-index: 30; display: none;
+    flex-direction: column; gap: 8px; padding: 10px 12px;
+    background: var(--menu); color: var(--menu-text);
+    border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    font-size: 14px;
+  }
+  #pop.open { display: flex; }
+  #pop .prow { display: flex; align-items: center; gap: 6px; }
+  #pop button {
+    font: inherit; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 6px; cursor: pointer;
+    border: 1px solid #555; background: #3a3e44; color: var(--menu-text);
+  }
+  #pop button:hover { background: #4a4f56; }
+  #pop button.on { border-color: #fff; background: #555b63; }
+  #pop .fontBtn { font-size: 18px; }
+  #pop .swatch { min-width: 24px; width: 24px; height: 24px; border-radius: 50%; padding: 0; border: 2px solid transparent; }
+  #pop .swatch.on { border-color: #fff; }
+  #pop .swatch.none {
+    background: #fff linear-gradient(to top right, transparent 45%, #d33 45%, #d33 55%, transparent 55%) !important;
+  }
+  #popSize { min-width: 22px; text-align: center; font-weight: 600; }
+  #pop .mix button { height: 24px; font-size: 12px; }
+  #pop .cap { color: #999; font-size: 12px; margin-right: 2px; }
+
+  /* ---------- page grid ---------- */
+  #grid {
+    position: fixed; inset: 0; z-index: 50; display: none;
+    background: rgba(30,32,36,.96); overflow: auto; padding: 24px 16px 40px;
+  }
+  #grid.open { display: block; }
+  #grid h2 { color: #eee; font: 600 20px system-ui, sans-serif; margin: 0 0 18px; text-align: center; }
+  #grid .close {
+    position: fixed; top: 14px; right: 18px; font: 600 15px system-ui; padding: 6px 12px;
+    border-radius: 6px; border: 1px solid #555; background: #3a3e44; color: #eee; cursor: pointer;
+  }
+  #tiles {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 22px; max-width: 1200px; margin: 0 auto;
+  }
+  .tile { cursor: pointer; color: #ddd; text-align: center; font-size: 14px; }
+  .tile .thumb { position: relative; width: 170px; height: 220px; margin: 0 auto 8px; border-radius: 2px; overflow: hidden; }
+  .tile .thumb .page { pointer-events: none; }
+  .tile:hover .thumb, .tile.here .thumb { outline: 3px solid #6b9cff; outline-offset: 2px; }
+  .tile .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile.add .thumb {
+    border: 2px dashed #777; display: flex; align-items: center; justify-content: center;
+    font-size: 48px; color: #888;
+  }
+
+  /* ---------- notes ---------- */
+  /* font-size, line-height and top are set per note from its size (see placeNote) */
+  .note {
+    position: absolute;
+    white-space: pre-wrap;
+    word-break: break-word;
+    outline: none;
+    width: max-content;
+    min-width: 4px;
+    z-index: 1;
+  }
+  .note:focus { background-color: rgba(120,160,255,.08); }
+  /* notes you're not typing in can be grabbed and moved */
+  body:not(.hlmode) .page .note:not(:focus) { cursor: move; }
+  .note.dragging {
+    cursor: grabbing !important; z-index: 5; opacity: .85;
+    filter: drop-shadow(0 4px 6px rgba(0,0,0,.25));
+  }
+  /* highlighted words: a marker band behind the letters (--a/--b set per note in placeNote) */
+  .note mark {
+    color: inherit;
+    background: linear-gradient(to bottom, transparent var(--a), var(--c) var(--a), var(--c) var(--b), transparent var(--b));
+  }
+
+  /* highlighter mode: normal arrow cursor, no typing */
+  body.hlmode .page, body.hlmode .note { cursor: default; }
+  body.hlmode .note:focus { background-color: transparent; }
+  .binding .hlBtn { border-bottom: 3px solid var(--pen); }
+  /* while highlighting is on, the button turns solid highlighter color */
+  .binding .hlBtn.on, .binding .hlBtn.on:hover {
+    background: var(--pen); color: #222; border-color: var(--pen); font-weight: 600;
+  }
+</style>
+</head>
+<body class="yellow">
+  <div id="desk"><div id="spread"></div></div>
+
+  <!-- the menu gets moved into the first page's binding each time the pages are drawn -->
+  <div id="menu">
+    <div class="row">
+      <label>Paper <select id="paper"></select></label>
+      <label>Font
+        <select id="font">
+          <option value="'Patrick Hand', cursive">Patrick Hand</option>
+          <option value="'Caveat', cursive">Caveat</option>
+          <option value="'Kalam', cursive">Kalam</option>
+          <option value="'Indie Flower', cursive">Indie Flower</option>
+          <option value="Georgia, serif">Georgia</option>
+          <option value="Arial, sans-serif">Arial</option>
+          <option value="'Courier New', monospace">Typewriter</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <span class="caption">Size</span>
+      <button id="sizeDown" title="Smaller">−</button>
+      <span id="sizeLabel" title="Text size in lines: size 3 is 3 lines tall">1</span>
+      <button id="sizeUp" title="Bigger">+</button>
+      <label class="push"><input type="checkbox" id="bold"> <b>Bold</b></label>
+      <label><input type="checkbox" id="caps"> CAPS</label>
+    </div>
+    <div class="row">
+      <span class="caption">Ink</span>
+      <div class="swatches" id="swatches"></div>
+    </div>
+    <div class="row" title="Highlights the note you're typing in">
+      <span class="caption">Highlight</span>
+      <div class="swatches" id="hlSwatches"></div>
+    </div>
+    <div class="row">
+      <div class="group" id="rndGroup">
+        <label title="Every new note gets a random style"><input type="checkbox" id="rnd"> 🎲 Random</label>
+        <span class="sub">
+          <label><input type="checkbox" id="rndFont"> font</label>
+          <label><input type="checkbox" id="rndBold"> bold</label>
+          <label><input type="checkbox" id="rndCaps"> caps</label>
+          <label><input type="checkbox" id="rndColor"> color</label>
+          <label><input type="checkbox" id="rndHl"> highlight</label>
+        </span>
+      </div>
+    </div>
+    <div class="row">
+      <label title="The red bar fades away and comes back when your mouse is over the top of the page">
+        <input type="checkbox" id="autoHide"> Hide this bar until I point at it
+      </label>
+    </div>
+    <div class="row">
+      <span class="caption">Zoom</span>
+      <button id="zoomOut" title="Zoom out (Ctrl + scroll down)">−</button>
+      <span id="zoomLabel" title="Click to reset zoom">100%</span>
+      <button id="zoomIn" title="Zoom in (Ctrl + scroll up)">+</button>
+      <button id="clear" class="push" title="Erase the visible page(s)">Clear page</button>
+    </div>
+  </div>
+
+  <!-- quick style popup that appears where you click (when turned on in the menu) -->
+  <div id="pop">
+    <div class="prow" id="popFonts"></div>
+    <div class="prow">
+      <button id="popSizeDown" title="Smaller">−</button>
+      <span id="popSize" title="Text size in lines">1</span>
+      <button id="popSizeUp" title="Bigger">+</button>
+      <button id="popBold" title="Bold"><b>B</b></button>
+      <button id="popCaps" title="All capitals">CAPS</button>
+    </div>
+    <div class="prow" id="popInk"></div>
+    <div class="prow" id="popHl"></div>
+    <div class="prow">
+      <button id="popRnd" title="Every new note gets a random style">🎲 Random</button>
+      <button id="popShuffle" title="Give this note a random style now">Shuffle this note</button>
+    </div>
+    <div class="prow mix" title="What Random and Shuffle are allowed to change">
+      <span class="cap">mix</span>
+      <button data-k="rndFont">font</button>
+      <button data-k="rndBold">bold</button>
+      <button data-k="rndCaps">caps</button>
+      <button data-k="rndColor">ink</button>
+      <button data-k="rndHl">highlight</button>
+    </div>
+  </div>
+
+  <div id="grid">
+    <button class="close" id="closeGrid">✕ Close</button>
+    <h2>Your pages</h2>
+    <div id="tiles"></div>
+  </div>
+
+<script>
+const LINE = 28, FONT = 20, FIRST_ROW = 3, PAGE_H = 880, RULE_H = 1.5, BIND_H = 38;
+const MIN_PAGE_W = 480, GAP = 3;
+// page width (in page units) stretches so the pages fill the whole window; set in layout()
+let PAGE_W = 680;
+const LAST_ROW = Math.floor(PAGE_H / LINE) - 1;     // last ruled line
+const MAX_SIZE = 40;                                // big enough for one letter to fill the page
+const COLORS = ['#1b1b1b', '#1f3fa8', '#b3261e', '#1d7a3a', '#6b2fa3'];
+// highlighter marker colors ('' = no highlight); see-through so the blue lines still show
+const HIGHLIGHTS = ['', 'rgba(255,236,40,.6)', 'rgba(120,235,90,.55)', 'rgba(255,120,200,.5)',
+                    'rgba(90,200,255,.5)', 'rgba(255,170,60,.55)'];
+const PAPERS = {
+  yellow:   { name: 'Yellow',     bg: '#fdf6a8', rule: '#8fb4d9' },
+  white:    { name: 'White',      bg: '#fdfdfb', rule: '#8fb4d9' },
+  blue:     { name: 'Light blue', bg: '#dcecfa', rule: '#7ea3cc' },
+  pink:     { name: 'Pink',       bg: '#fde3ec', rule: '#8fb0d6' },
+  green:    { name: 'Mint',       bg: '#e0f4e2', rule: '#86abd2' },
+  lavender: { name: 'Lavender',   bg: '#ebe4fa', rule: '#8aa7d6' },
+  cream:    { name: 'Cream',      bg: '#f8f0dc', rule: '#8fb4d9' },
+  gray:     { name: 'Gray',       bg: '#e8eaed', rule: '#87a8cc' },
+};
+const KEY = 'paper-notepad-v1';
+
+let state = { paper: 'yellow', font: "'Patrick Hand', cursive", color: COLORS[1], bold: false, size: 1, hl: '', pen: HIGHLIGHTS[1], zoom: 1,
+  caps: false,
+  rnd: false, rndFont: true, rndBold: true, rndCaps: true, rndColor: true, rndHl: true, spread: 0, notes: [], names: {} };
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) state = Object.assign(state, s); } catch (e) {}
+if (!PAPERS[state.paper]) state.paper = 'yellow';
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+
+const desk = document.getElementById('desk');
+const menu = document.getElementById('menu');
+let lastNote = null;   // note the menu applies its settings to
+const live = () => lastNote && lastNote.isConnected ? lastNote : null;
+
+/* ---------- menu controls ---------- */
+const paperSel = document.getElementById('paper'), fontSel = document.getElementById('font');
+const sw = document.getElementById('swatches');
+const boldBox = document.getElementById('bold');
+const FONTS = [...fontSel.options].map(o => o.value);
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+// the browser rewrites font/color strings; this maps them back to the menu's values
+const probe = document.createElement('div');
+const norm = (prop, v) => { probe.style[prop] = v; return probe.style[prop]; };
+
+for (const [k, p] of Object.entries(PAPERS)) paperSel.add(new Option(p.name, k));
+
+// clicking menu buttons/checkboxes shouldn't pull focus out of the note you're typing in
+menu.querySelectorAll('input[type=checkbox], button')
+  .forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+
+function setBold(b) {
+  state.bold = b;
+  const n = live(); if (n) { n.style.fontWeight = b ? '700' : '400'; placeNote(n); collect(); }
+  syncMenu(); save();
+}
+boldBox.onchange = () => setBold(boldBox.checked);
+function setCaps(c) {
+  state.caps = c;
+  const n = live(); if (n) { n.style.textTransform = c ? 'uppercase' : ''; collect(); }
+  syncMenu(); save();
+}
+document.getElementById('caps').onchange = e => setCaps(e.target.checked);
+document.getElementById('autoHide').onchange = e => { state.autoHide = e.target.checked; syncMenu(); layout(); save(); };['rnd', 'rndFont', 'rndBold', 'rndCaps', 'rndColor', 'rndHl'].forEach(k => {
+  document.getElementById(k).onchange = e => { state[k] = e.target.checked; syncMenu(); save(); };
+});
+COLORS.forEach(c => {
+  const b = document.createElement('button');
+  b.className = 'swatch'; b.style.background = c; b.dataset.c = c; b.title = 'Ink color';
+  b.onmousedown = e => e.preventDefault();
+  b.onclick = () => setColor(c);
+  sw.appendChild(b);
+});
+const hlSw = document.getElementById('hlSwatches');
+HIGHLIGHTS.forEach(h => {
+  const b = document.createElement('button');
+  b.className = 'swatch' + (h ? '' : ' none');
+  // show the swatch at full strength so it's easy to see on the dark menu
+  b.style.background = h.replace('rgba', 'rgb').replace(/,[^,]*\)$/, ')'); b.dataset.h = h;
+  b.title = h ? 'Highlight' : 'No highlight';
+  b.onmousedown = e => e.preventDefault();
+  b.onclick = () => setNoteHl(h);
+  hlSw.appendChild(b);
+});
+function setNoteHl(h) {
+  if (h) state.pen = h;          // also the color of the 🖍 Highlight tool
+  // if you're typing in a note, highlight that whole note
+  const n = live();
+  if (n && document.activeElement === n && !hlMode) {
+    state.hl = h; n.dataset.hl = h; placeNote(n); collect();
+  }
+  save(); syncMenu();
+}
+function setSize(s) {
+  state.size = Math.max(1, Math.min(MAX_SIZE, s));
+  const n = live(); if (n) { n.dataset.size = state.size; placeNote(n); collect(); }
+  syncMenu(); save();
+}
+document.getElementById('sizeDown').onclick = () => setSize(state.size - 1);
+document.getElementById('sizeUp').onclick = () => setSize(state.size + 1);
+
+function syncMenu() {
+  paperSel.value = state.paper; fontSel.value = state.font;
+  sw.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', b.dataset.c === state.color));
+  hlSw.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', b.dataset.h === state.hl));
+  boldBox.checked = state.bold;
+  document.getElementById('caps').checked = !!state.caps;
+  document.getElementById('autoHide').checked = !!state.autoHide;
+  document.body.classList.toggle('autohide', !!state.autoHide);
+  syncPop();
+  document.getElementById('sizeLabel').textContent = state.size;
+  ['rnd', 'rndFont', 'rndBold', 'rndCaps', 'rndColor', 'rndHl'].forEach(k => document.getElementById(k).checked = state[k]);
+  document.getElementById('rndGroup').classList.toggle('off', !state.rnd);
+  Object.keys(PAPERS).forEach(k => document.body.classList.toggle(k, k === state.paper));
+  document.documentElement.style.setProperty('--pen', state.pen.replace('rgba', 'rgb').replace(/,[^,]*\)$/, ')'));
+  const p = PAPERS[state.paper];
+  document.documentElement.style.setProperty('--paper', p.bg);
+  document.documentElement.style.setProperty('--rule', p.rule);
+}
+paperSel.onchange = () => { state.paper = paperSel.value; syncMenu(); save(); };
+function setFont(f) {
+  state.font = f;
+  const n = live(); if (n) { n.style.fontFamily = f; placeNote(n); collect(); }
+  syncMenu(); save();
+}
+fontSel.onchange = () => { setFont(fontSel.value); const n = live(); if (n) n.focus(); };
+function setColor(c) {
+  state.color = c;
+  const n = live(); if (n) { n.style.color = c; collect(); }
+  syncMenu(); save();
+}
+
+/* open/close the dropdown */
+function toggleMenu(open) {
+  menu.classList.toggle('open', open);
+  document.querySelectorAll('.menuBtn').forEach(b => b.classList.toggle('on', open));
+}
+// click anywhere outside the menu closes it
+document.addEventListener('mousedown', e => {
+  if (menu.classList.contains('open') && !menu.contains(e.target) && !e.target.closest('.menuBtn')) toggleMenu(false);
+}, true);
+
+/* ---------- layout: 2 pages when the window is wide, 1 when narrow ---------- */
+let rulesHTML = '';
+for (let r = FIRST_ROW; r <= LAST_ROW; r++) rulesHTML += `<div class="rule" style="top:${ruleY(r)}px"></div>`;
+function ruleY(r) { return r * LINE + LINE - RULE_H; }    // top edge of line r
+
+const perView = () => (innerWidth >= innerHeight * 1.25 ? 2 : 1);
+
+const spread = document.getElementById('spread');
+const ZMIN = 0.5, ZMAX = 3;
+
+// size every visible page: fit-to-window size × the user's zoom
+function layout() {
+  const n = perView();
+  // fill the window: pages are as tall as the window, and widen to use all the width
+  // (floor + 1px spare so rounding never adds a scrollbar)
+  // scrollbars only when zoomed in — otherwise a scrollbar can flash up while measuring and shrink the pages
+  desk.style.overflow = state.zoom > 1 ? 'auto' : 'hidden';
+  const availH = Math.floor(desk.clientHeight - 1 - (state.autoHide ? 0 : BIND_H));
+  const availW = Math.floor((desk.clientWidth - 1 - (n - 1) * GAP) / n);
+  let fit = availH / PAGE_H;
+  PAGE_W = availW / fit;
+  if (PAGE_W < MIN_PAGE_W) { PAGE_W = MIN_PAGE_W; fit = availW / PAGE_W; }   // very narrow window
+  const scale = fit * state.zoom;
+  spread.querySelectorAll('.pbox').forEach(box => {
+    box.style.width = PAGE_W * scale + 'px'; box.style.height = PAGE_H * scale + 'px';
+    const page = box.firstChild;
+    page.style.width = PAGE_W + 'px';
+    page.dataset.scale = scale;
+    page.style.transform = `scale(${scale})`;
+    page.querySelectorAll('.note').forEach(fitNoteX);
+  });
+  document.getElementById('zoomLabel').textContent = Math.round(state.zoom * 100) + '%';
+}
+
+// zoom in/out, keeping the spot under (cx, cy) in place on screen
+function zoomTo(z, cx, cy) {
+  z = Math.max(ZMIN, Math.min(ZMAX, Math.round(z * 100) / 100));
+  if (z === state.zoom) return;
+  const d = desk.getBoundingClientRect();
+  if (cx === undefined) { cx = d.left + d.width / 2; cy = d.top + d.height / 2; }
+  const page = document.elementsFromPoint(cx, cy).find(el => el.classList.contains('page'))
+            || spread.querySelector('.page');
+  const r0 = page.getBoundingClientRect(), s0 = +page.dataset.scale;
+  const px = (cx - r0.left) / s0, py = (cy - r0.top) / s0;   // point in page units
+  state.zoom = z;
+  layout();
+  const r1 = page.getBoundingClientRect(), s1 = +page.dataset.scale;
+  desk.scrollLeft += (r1.left + px * s1) - cx;
+  desk.scrollTop  += (r1.top  + py * s1) - cy;
+  save();
+}
+desk.addEventListener('wheel', e => {
+  if (!e.ctrlKey) return;              // plain wheel scrolls; Ctrl + wheel zooms
+  e.preventDefault();
+  zoomTo(state.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY);
+}, { passive: false });
+addEventListener('keydown', e => {      // Ctrl + / Ctrl - / Ctrl 0 zoom the paper, not the window
+  if (!e.ctrlKey) return;
+  if (e.key === '=' || e.key === '+') { e.preventDefault(); zoomTo(state.zoom * 1.1); }
+  else if (e.key === '-') { e.preventDefault(); zoomTo(state.zoom / 1.1); }
+  else if (e.key === '0') { e.preventDefault(); zoomTo(1); }
+});
+document.getElementById('zoomIn').onclick = () => zoomTo(state.zoom * 1.1);
+document.getElementById('zoomOut').onclick = () => zoomTo(state.zoom / 1.1);
+document.getElementById('zoomLabel').onclick = () => zoomTo(1);
+
+function render() {
+  collect();
+  menu.remove();                 // keep the menu element alive while the pages are rebuilt
+  spread.innerHTML = '';
+  const n = perView();
+  const first = state.spread * n;
+  for (let i = 0; i < n; i++) {
+    const idx = first + i;
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    slot.appendChild(buildBinding(idx, i === 0, i === n - 1));
+    const box = document.createElement('div');
+    box.className = 'pbox';
+    box.appendChild(buildPage(idx, true));
+    slot.appendChild(box);
+    spread.appendChild(slot);
+  }
+  layout();
+}
+
+const pageName = idx => state.names[idx] || `Page ${idx + 1}`;
+
+// the strip across the top of a page: [☰ menu] [◀]  Page name  [▶] [▦]
+function buildBinding(idx, isFirst, isLast) {
+  const b = document.createElement('div');
+  b.className = 'binding';
+  if (isFirst) {
+    const mb = document.createElement('button');
+    mb.className = 'menuBtn'; mb.textContent = '☰ Menu ▾'; mb.title = 'Paper, font, size, color…';
+    mb.onmousedown = e => e.preventDefault();          // keep typing focus
+    mb.onclick = () => toggleMenu(!menu.classList.contains('open'));
+    b.appendChild(mb);
+    const hb = navBtn('Highlight', 'Highlighter: click a word, or drag across words (again to erase)', () => setHlMode(!hlMode));
+    hb.classList.add('hlBtn');
+    hb.classList.toggle('on', hlMode);
+    b.appendChild(hb);
+    b.appendChild(navBtn('◀', 'Previous page', () => { if (state.spread > 0) { collect(); state.spread--; render(); save(); } }));
+    b.appendChild(menu);
+  }
+  const name = document.createElement('div');
+  name.className = 'pname';
+  name.textContent = pageName(idx);
+  name.title = 'Click to rename this page';
+  name.addEventListener('mousedown', e => e.stopPropagation());
+  name.onclick = () => startRename(name, idx);
+  b.appendChild(name);
+  if (isLast) {
+    b.appendChild(navBtn('▶', 'Next page', () => { collect(); state.spread++; render(); save(); }));
+    b.appendChild(navBtn('▦', 'See all your pages', openGrid));
+  }
+  return b;
+}
+function navBtn(label, title, fn) {
+  const btn = document.createElement('button');
+  btn.textContent = label; btn.title = title;
+  btn.onmousedown = e => e.preventDefault();
+  btn.onclick = fn;
+  return btn;
+}
+
+// rename a page right in its binding
+function startRename(el, idx) {
+  if (el.isContentEditable) return;
+  el.contentEditable = 'plaintext-only';
+  el.textContent = state.names[idx] || '';
+  el.focus();
+  const finish = keep => {
+    el.removeEventListener('blur', onBlur);
+    if (keep) {
+      const v = el.textContent.trim();
+      if (v) state.names[idx] = v; else delete state.names[idx];
+      save();
+    }
+    el.contentEditable = 'false';
+    el.textContent = pageName(idx);
+  };
+  const onBlur = () => finish(true);
+  el.addEventListener('blur', onBlur);
+  el.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  };
+}
+
+// one sheet of paper with its notes; `live` = editable (false for grid thumbnails)
+function buildPage(idx, live) {
+  const page = document.createElement('div');
+  page.className = 'page'; page.dataset.idx = idx;
+  page.innerHTML = `<div class="pnum">${idx + 1}</div>` + rulesHTML;
+  if (live) {
+    page.addEventListener('mousedown', onPageDown);
+    page.addEventListener('contextmenu', onPageContext);
+  }
+  state.notes.filter(t => t.page === idx).forEach(t => {
+    const el = makeNote(t);
+    if (!live) el.contentEditable = 'false';
+    page.appendChild(el);
+  });
+  return page;
+}
+
+/* ---------- grid of all pages ---------- */
+const grid = document.getElementById('grid'), tiles = document.getElementById('tiles');
+function openGrid() {
+  collect(); save(); toggleMenu(false);
+  const n = perView(), first = state.spread * n;
+  // show every page that has notes or a name, plus the ones on screen now
+  let last = first + n - 1;
+  state.notes.forEach(t => last = Math.max(last, t.page));
+  Object.keys(state.names).forEach(k => last = Math.max(last, +k));
+  tiles.innerHTML = '';
+  const addTile = (idx, label, isNew) => {
+    const tile = document.createElement('div');
+    tile.className = 'tile' + (isNew ? ' add' : '') + (idx >= first && idx < first + n ? ' here' : '');
+    const thumb = document.createElement('div');
+    thumb.className = 'thumb';
+    const k = 170 / PAGE_W;                      // previews keep the same shape as your pages
+    thumb.style.height = Math.round(PAGE_H * k) + 'px';
+    if (isNew) thumb.textContent = '+';
+    else {
+      const p = buildPage(idx, false);
+      p.style.width = PAGE_W + 'px'; p.style.transform = `scale(${k})`;
+      thumb.appendChild(p);
+    }
+    const name = document.createElement('div');
+    name.className = 'name'; name.textContent = label;
+    tile.append(thumb, name);
+    tile.onclick = () => { state.spread = Math.floor(idx / perView()); closeGrid(); render(); save(); };
+    tiles.appendChild(tile);
+  };
+  for (let i = 0; i <= last; i++) addTile(i, `${i + 1}. ${state.names[i] || 'Untitled'}`);
+  addTile(last + 1, 'New page', true);
+  grid.classList.add('open');
+}
+function closeGrid() { grid.classList.remove('open'); tiles.innerHTML = ''; }
+document.getElementById('closeGrid').onclick = closeGrid;
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (grid.classList.contains('open')) closeGrid();
+  else if (menu.classList.contains('open')) toggleMenu(false);
+});
+
+/* ---------- putting text on the lines ---------- */
+// Every font sits at a different height inside its line, so we measure the font
+// and shift the note until its baseline lands exactly on the blue rule.
+const ctx = document.createElement('canvas').getContext('2d');
+function fontMetrics(el, px) {
+  ctx.font = `${el.style.fontWeight || 400} ${px}px ${el.style.fontFamily}`;
+  const m = ctx.measureText('Hg');
+  return { asc: m.fontBoundingBoxAscent, desc: m.fontBoundingBoxDescent };
+}
+function placeNote(el) {
+  const size = +el.dataset.size || 1;
+  const px = FONT * size, lh = LINE * size;       // size N = N lines tall
+  el.style.fontSize = px + 'px';
+  el.style.lineHeight = lh + 'px';
+  const { asc, desc } = fontMetrics(el, px);
+  const baseline = (lh - (asc + desc)) / 2 + asc; // where the browser puts the baseline in each line
+  // move down if the letters would stick out above the top of the page
+  let row = +el.dataset.row;
+  while (row < LAST_ROW && ruleY(row) - asc < 0) row++;
+  el.dataset.row = row;
+  el.style.top = (ruleY(row) - baseline) + 'px';
+  // where the marker band sits inside a highlighted word
+  el.style.setProperty('--a', (asc - px * 0.78) + 'px');
+  el.style.setProperty('--b', (asc + px * 0.24) + 'px');
+  // whole-note highlight: a marker band behind the letters on every line of the note
+  const hl = el.dataset.hl;
+  if (hl) {
+    const a = Math.max(0, baseline - px * 0.78), b = Math.min(lh, baseline + px * 0.24);
+    el.style.backgroundImage =
+      `linear-gradient(to bottom, transparent ${a}px, ${hl} ${a}px, ${hl} ${b}px, transparent ${b}px)`;
+    el.style.backgroundSize = `100% ${lh}px`;
+  } else {
+    el.style.backgroundImage = '';
+  }
+}
+// web fonts arrive a moment after the page opens; realign once they do
+document.fonts.addEventListener('loadingdone', () => desk.querySelectorAll('.note').forEach(placeNote));
+document.fonts.ready.then(() => desk.querySelectorAll('.note').forEach(placeNote));
+
+/* ---------- quick style popup (shows where you click, if turned on) ---------- */
+const pop = document.getElementById('pop');
+function popBtn(parent, html, title, fn, cls) {
+  const b = document.createElement('button');
+  b.innerHTML = html; b.title = title;
+  if (cls) b.className = cls;
+  b.onmousedown = e => e.preventDefault();    // keep the cursor in the note
+  b.onclick = fn;
+  parent.appendChild(b);
+  return b;
+}
+[...fontSel.options].forEach(o => {
+  const b = popBtn(document.getElementById('popFonts'), 'Aa', o.text, () => setFont(o.value), 'fontBtn');
+  b.style.fontFamily = o.value; b.dataset.f = o.value;
+});
+COLORS.forEach(c => {
+  const b = popBtn(document.getElementById('popInk'), '', 'Ink color', () => setColor(c), 'swatch');
+  b.style.background = c; b.dataset.c = c;
+});
+HIGHLIGHTS.forEach(h => {
+  const b = popBtn(document.getElementById('popHl'), '', h ? 'Highlight' : 'No highlight', () => setNoteHl(h), 'swatch' + (h ? '' : ' none'));
+  b.style.background = h.replace('rgba', 'rgb').replace(/,[^,]*\)$/, ')'); b.dataset.h = h;
+});
+document.getElementById('popSizeDown').onclick = () => setSize(state.size - 1);
+document.getElementById('popSizeUp').onclick = () => setSize(state.size + 1);
+document.getElementById('popBold').onclick = () => setBold(!state.bold);
+document.getElementById('popCaps').onclick = () => setCaps(!state.caps);
+document.getElementById('popRnd').onclick = () => { state.rnd = !state.rnd; syncMenu(); save(); };
+pop.querySelectorAll('.mix button').forEach(b => b.onclick = () => { state[b.dataset.k] = !state[b.dataset.k]; syncMenu(); save(); });
+// give the note you're in a random style right now (using the "mix" choices)
+document.getElementById('popShuffle').onclick = () => {
+  const n = live(); if (!n) return;
+  if (state.rndFont)  setFont(pick(FONTS.filter(f => f !== state.font)));
+  if (state.rndColor) setColor(pick(COLORS.filter(c => c !== state.color)));
+  if (state.rndBold)  setBold(Math.random() < 0.5);
+  if (state.rndCaps)  setCaps(Math.random() < 0.5);
+  if (state.rndHl) {
+    state.hl = pick(HIGHLIGHTS.filter(h => h !== state.hl));
+    n.dataset.hl = state.hl; placeNote(n); collect(); syncMenu(); save();
+  }
+};
+pop.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+
+function syncPop() {
+  pop.querySelectorAll('.fontBtn').forEach(b => b.classList.toggle('on', b.dataset.f === state.font));
+  pop.querySelectorAll('#popInk .swatch').forEach(b => b.classList.toggle('on', b.dataset.c === state.color));
+  pop.querySelectorAll('#popHl .swatch').forEach(b => b.classList.toggle('on', b.dataset.h === state.hl));
+  document.getElementById('popSize').textContent = state.size;
+  document.getElementById('popBold').classList.toggle('on', state.bold);
+  document.getElementById('popCaps').classList.toggle('on', !!state.caps);
+  document.getElementById('popRnd').classList.toggle('on', state.rnd);
+  pop.querySelectorAll('.mix button').forEach(b => b.classList.toggle('on', !!state[b.dataset.k]));
+}
+function showPop(x, y) {
+  syncPop();
+  pop.classList.add('open');
+  const w = pop.offsetWidth, h = pop.offsetHeight;
+  // just below where you clicked; flip above if there's no room, and keep it on screen
+  let top = y + 18;
+  if (top + h > innerHeight - 8) top = Math.max(8, y - h - 40);
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - 20)) + 'px';
+  pop.style.top = top + 'px';
+}
+function closePop() { pop.classList.remove('open'); }
+// closes when you click somewhere else, scroll, or press Esc
+document.addEventListener('mousedown', e => { if (!pop.contains(e.target)) closePop(); }, true);
+desk.addEventListener('scroll', closePop);
+addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
+
+/* ---------- word highlights inside a note ---------- */
+// Read a note's DOM as plain text plus a highlight color per character.
+// If (container, off) is given, also return that DOM point as a character index.
+function walk(el, container, off) {
+  let text = '', pos = -1;
+  const cols = [];
+  const visit = (node, c) => {
+    const kids = node.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+      if (node === container && i === off) pos = text.length;
+      const ch = kids[i];
+      if (ch.nodeType === 3) {
+        if (ch === container) pos = text.length + off;
+        text += ch.data;
+        for (let j = 0; j < ch.data.length; j++) cols.push(c);
+      } else if (ch.nodeName === 'BR') {
+        text += '\n'; cols.push('');
+      } else {
+        const block = ch.nodeName === 'DIV' || ch.nodeName === 'P';
+        if (block && text && !text.endsWith('\n')) { text += '\n'; cols.push(''); }
+        visit(ch, ch.nodeName === 'MARK' ? ch.dataset.c : c);
+      }
+    }
+    if (node === container && off === kids.length) pos = text.length;
+  };
+  visit(el, '');
+  return { text, cols, pos };
+}
+// per-character colors -> [{s, e, c}] ranges
+function runs(cols) {
+  const out = [];
+  cols.forEach((c, i) => {
+    if (!c) return;
+    const last = out[out.length - 1];
+    if (last && last.c === c && last.e === i) last.e = i + 1; else out.push({ s: i, e: i + 1, c });
+  });
+  return out;
+}
+// rebuild a note's contents from text + highlight ranges
+function setContent(el, text, marks) {
+  el.textContent = '';
+  const cols = new Array(text.length).fill('');
+  (marks || []).forEach(m => { for (let i = m.s; i < Math.min(m.e, text.length); i++) cols[i] = m.c; });
+  tidySpaces(text, cols);      // also cleans up stray highlighted spaces saved before this fix
+  let i = 0;
+  while (i < text.length) {
+    let j = i; while (j < text.length && cols[j] === cols[i]) j++;
+    const chunk = text.slice(i, j);
+    if (cols[i]) {
+      const m = document.createElement('mark');
+      m.dataset.c = cols[i]; m.style.setProperty('--c', cols[i]); m.textContent = chunk;
+      el.appendChild(m);
+    } else el.appendChild(document.createTextNode(chunk));
+    i = j;
+  }
+}
+// highlight characters s..e of a note with the pen color;
+// if every letter there is already highlighted (in any color), erase instead
+function applyHighlight(el, s, e) {
+  const { text, cols } = walk(el);
+  // a whole-note highlight (from the menu or Random) becomes ordinary word highlights first,
+  // so the highlighter can remove it like any other
+  if (el.dataset.hl) {
+    for (let i = 0; i < text.length; i++) if (!cols[i] && text[i] !== '\n') cols[i] = el.dataset.hl;
+    el.dataset.hl = '';
+    placeNote(el);
+  }
+  if (s > e) [s, e] = [e, s];
+  s = Math.max(0, s); e = Math.min(text.length, e);
+  const span = [];
+  for (let i = s; i < e; i++) if (/\S/.test(text[i])) span.push(i);
+  if (!span.length) return;
+  const erase = span.every(i => cols[i]);
+  // color everything between the first and last letter (so spaces between words get marked too)
+  for (let i = span[0]; i <= span[span.length - 1]; i++) cols[i] = erase || text[i] === '\n' ? '' : state.pen;
+  tidySpaces(text, cols);
+  setContent(el, text, runs(cols));
+  collect(); save();
+}
+
+// a highlighted gap between words only stays if the letters on BOTH sides are still highlighted
+function tidySpaces(text, cols) {
+  let i = 0;
+  while (i < text.length) {
+    if (!/\s/.test(text[i])) { i++; continue; }
+    let j = i; while (j < text.length && /\s/.test(text[j])) j++;
+    const left = i > 0 ? cols[i - 1] : '', right = j < text.length ? cols[j] : '';
+    for (let k = i; k < j; k++) {
+      if (text[k] === '\n' || !left || !right) cols[k] = '';
+    }
+    i = j;
+  }
+}
+
+/* ---------- 🖍 highlighter mode: click a word, or drag across words ---------- */
+let hlMode = false, drag = null;
+function setHlMode(on) {
+  hlMode = on;
+  document.body.classList.toggle('hlmode', on);
+  document.querySelectorAll('.hlBtn').forEach(b => b.classList.toggle('on', on));
+  const a = document.activeElement;
+  if (on && a && a.classList && a.classList.contains('note')) a.blur();
+}
+// the note + character index under a screen point (null if not over text)
+function pointAt(x, y) {
+  const r = document.caretRangeFromPoint(x, y);
+  if (!r) return null;
+  const host = r.startContainer.nodeType === 3 ? r.startContainer.parentNode : r.startContainer;
+  const note = host.closest && host.closest('.note');
+  if (!note) return null;
+  return { note, node: r.startContainer, off: r.startOffset, pos: walk(note, r.startContainer, r.startOffset).pos };
+}
+spread.addEventListener('mousedown', e => {
+  if (!hlMode || e.button !== 0 || e.target.closest('.binding')) return;
+  e.preventDefault(); e.stopPropagation();          // no typing, no new notes
+  drag = { start: pointAt(e.clientX, e.clientY), x: e.clientX, y: e.clientY };
+}, true);
+document.addEventListener('mousemove', e => {
+  if (!drag || !drag.start) return;
+  const cur = pointAt(e.clientX, e.clientY);         // show what will be highlighted
+  if (cur) getSelection().setBaseAndExtent(drag.start.node, drag.start.off, cur.node, cur.off);
+});
+document.addEventListener('mouseup', e => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  getSelection().removeAllRanges();
+  const s = d.start;
+  if (!s) return;
+  const len = n => walk(n).text.length;
+  const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4;
+  if (!moved) {                                       // click: the whole word
+    const text = walk(s.note).text;
+    let a = s.pos, b = s.pos;
+    while (a > 0 && /\S/.test(text[a - 1])) a--;
+    while (b < text.length && /\S/.test(text[b])) b++;
+    applyHighlight(s.note, a, b);
+    return;
+  }
+  const end = pointAt(e.clientX, e.clientY);
+  if (end && end.note === s.note) { applyHighlight(s.note, s.pos, end.pos); return; }
+  // dragged from one note to another (or off the text): highlight to the end of each
+  const fwd = e.clientY > d.y + 6 || (Math.abs(e.clientY - d.y) <= 6 && e.clientX > d.x);
+  const page = s.note.parentNode;
+  const lo = Math.min(d.y, e.clientY), hi = Math.max(d.y, e.clientY);
+  page.querySelectorAll('.note').forEach(n => {     // notes fully between the start and end rows
+    if (n === s.note || (end && n === end.note)) return;
+    const r = n.getBoundingClientRect(), mid = (r.top + r.bottom) / 2;
+    if (mid > lo && mid < hi) applyHighlight(n, 0, len(n));
+  });
+  if (end) fwd ? applyHighlight(end.note, 0, end.pos) : applyHighlight(end.note, end.pos, len(end.note));
+  fwd ? applyHighlight(s.note, s.pos, len(s.note)) : applyHighlight(s.note, 0, s.pos);
+});
+addEventListener('keydown', e => { if (e.key === 'Escape' && hlMode) setHlMode(false); });
+
+/* ---------- notes ---------- */
+function makeNote(t) {
+  const el = document.createElement('div');
+  el.className = 'note';
+  el.contentEditable = 'plaintext-only';
+  el.spellcheck = false;
+  setContent(el, t.text, t.marks);
+  el.dataset.row = t.row; el.dataset.x = t.x; el.dataset.size = t.size || 1;
+  el.dataset.hl = t.hl || '';
+  fitNoteX(el);
+  el.style.fontFamily = t.font; el.style.color = t.color;
+  el.style.fontWeight = t.bold ? '700' : '400';
+  el.style.textTransform = t.caps ? 'uppercase' : '';
+  placeNote(el);
+  el.addEventListener('focus', () => {
+    // the menu shows the style of the note you're typing in
+    lastNote = el;
+    state.font = FONTS.find(f => norm('fontFamily', f) === el.style.fontFamily) || state.font;
+    state.color = COLORS.find(c => norm('color', c) === el.style.color) || state.color;
+    state.bold = el.style.fontWeight === '700';
+    state.caps = el.style.textTransform === 'uppercase';
+    state.size = +el.dataset.size;
+    state.hl = el.dataset.hl;
+    syncMenu();
+  });
+  el.addEventListener('input', () => { closePop(); collect(); save(); });   // typing hides the style popup
+  el.addEventListener('keydown', e => { if (e.key === 'Escape') el.blur(); });
+  el.addEventListener('blur', () => {
+    closePop();
+    if (!el.textContent.trim()) { el.remove(); collect(); save(); }
+  });
+  el.addEventListener('mousedown', e => {
+    e.stopPropagation();
+    // while you're typing in this note, dragging selects text as usual
+    if (e.button !== 0 || document.activeElement === el || !el.isContentEditable) return;
+    e.preventDefault();                 // otherwise: press + move = drag it, plain click = type here
+    startNoteDrag(el, e);
+  });
+  return el;
+}
+
+// left position + wrap width for the current page width. The box is only as wide as its text
+// (so clicks to the right reach the paper) but wraps before the page edge; if the window got
+// narrower than where the note was written, it's pulled in so it stays visible.
+function fitNoteX(el) {
+  const x = Math.min(+el.dataset.x, PAGE_W - 60);
+  el.style.left = x + 'px';
+  el.style.maxWidth = (PAGE_W - x - 16) + 'px';
+}
+
+/* ---------- dragging notes around ---------- */
+function pageAt(x, y) {
+  return document.elementsFromPoint(x, y).find(n => n.classList && n.classList.contains('page') && spread.contains(n));
+}
+function startNoteDrag(el, e0) {
+  const page0 = el.parentNode, s0 = +page0.dataset.scale, r0 = page0.getBoundingClientRect();
+  // where on the note you grabbed it, in page units (relative to its left edge and its line)
+  const grabX = (e0.clientX - r0.left) / s0 - +el.dataset.x;
+  const grabY = (e0.clientY - r0.top) / s0 - ruleY(+el.dataset.row);
+  let moved = false;
+  const onMove = e => {
+    if (!moved && Math.hypot(e.clientX - e0.clientX, e.clientY - e0.clientY) < 5) return;
+    if (!moved) { moved = true; el.classList.add('dragging'); closePop(); }
+    const page = pageAt(e.clientX, e.clientY) || el.parentNode;   // can hop to the other page
+    if (page !== el.parentNode) page.appendChild(el);
+    const s = +page.dataset.scale, r = page.getBoundingClientRect();
+    const x = Math.round(Math.max(8, Math.min(PAGE_W - 60, (e.clientX - r.left) / s - grabX)));
+    const lineY = (e.clientY - r.top) / s - grabY;                // snap to the nearest blue line
+    const row = Math.max(FIRST_ROW, Math.min(LAST_ROW, Math.round((lineY - (LINE - RULE_H)) / LINE)));
+    el.dataset.x = x; el.dataset.row = row;
+    fitNoteX(el);
+    placeNote(el);
+  };
+  // while you're holding the note, the mouse wheel makes it bigger (up) or smaller (down)
+  const onWheel = e => {
+    e.preventDefault(); e.stopPropagation();
+    const size = Math.max(1, Math.min(MAX_SIZE, (+el.dataset.size || 1) + (e.deltaY < 0 ? 1 : -1)));
+    if (size === +el.dataset.size) return;
+    if (!moved) { moved = true; el.classList.add('dragging'); closePop(); }   // holding + scrolling isn't a click
+    el.dataset.size = size;
+    placeNote(el);
+  };
+  const onUp = e => {
+    removeEventListener('mousemove', onMove);
+    removeEventListener('mouseup', onUp);
+    removeEventListener('wheel', onWheel, { capture: true });
+    if (moved) { el.classList.remove('dragging'); collect(); save(); return; }
+    // just a click: start typing right where you clicked
+    el.focus();
+    const r = document.caretRangeFromPoint(e.clientX, e.clientY);
+    if (r && el.contains(r.startContainer)) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+  };
+  addEventListener('mousemove', onMove);
+  addEventListener('mouseup', onUp);
+  addEventListener('wheel', onWheel, { capture: true, passive: false });
+}
+
+// right-click: start a note there (or pick the note you right-clicked) and open the style popup
+function onPageContext(e) {
+  e.preventDefault();                       // no browser right-click menu
+  if (hlMode) return;
+  const n = e.target.closest('.note');
+  if (n) { n.focus(); showPop(e.clientX, e.clientY); return; }
+  onPageDown(e);
+}
+
+function onPageDown(e) {
+  if (e.button !== 0 && e.type !== 'contextmenu') return;
+  e.preventDefault();
+  const page = e.currentTarget, scale = +page.dataset.scale;
+  const r = page.getBoundingClientRect();
+  const x = Math.max(8, Math.min(PAGE_W - 60, (e.clientX - r.left) / scale));
+  const y = (e.clientY - r.top) / scale;
+  // the text sits on the blue line you clicked just above (bigger sizes grow upward from it)
+  const row = Math.max(FIRST_ROW, Math.min(LAST_ROW, Math.floor(y / LINE)));
+  let font = state.font, color = state.color, bold = state.bold, caps = state.caps, hl = '';
+  if (state.rnd) {   // random mode: new style for each new note (different from the last one)
+    if (state.rndFont)  font  = pick(FONTS.filter(f => f !== font));
+    if (state.rndColor) color = pick(COLORS.filter(c => c !== color));
+    if (state.rndBold)  bold  = Math.random() < 0.5;
+    if (state.rndCaps)  caps  = Math.random() < 0.5;
+    if (state.rndHl)    hl    = pick(HIGHLIGHTS);      // includes "no highlight"
+  }
+  const el = makeNote({ page: +page.dataset.idx, row, x: Math.round(x), text: '', font, color, bold, caps, hl, size: state.size });
+  page.appendChild(el);
+  el.focus();
+  if (e.type === 'contextmenu') showPop(e.clientX, e.clientY);
+}
+
+// read every note on screen back into state
+function collect() {
+  const shown = new Set();
+  const fresh = [];
+  desk.querySelectorAll('.page').forEach(p => {
+    const idx = +p.dataset.idx; shown.add(idx);
+    p.querySelectorAll('.note').forEach(el => {
+      const { text, cols } = walk(el);
+      const t = text.replace(/\n$/, '');
+      fresh.push({
+        page: idx, row: +el.dataset.row, x: +el.dataset.x, size: +el.dataset.size, hl: el.dataset.hl,
+        text: t, marks: runs(cols.slice(0, t.length)),
+        font: el.style.fontFamily, color: el.style.color, bold: el.style.fontWeight === '700',
+        caps: el.style.textTransform === 'uppercase'
+      });
+    });
+  });
+  if (!shown.size) return;
+  state.notes = state.notes.filter(t => !shown.has(t.page)).concat(fresh.filter(t => t.text.trim()));
+}
+
+/* ---------- page controls ---------- */
+// two clicks to clear (pop-up "are you sure?" dialogs are blocked in some windows)
+const clearBtn = document.getElementById('clear');
+let clearTimer = null;
+const resetClear = () => { clearTimeout(clearTimer); clearTimer = null; clearBtn.classList.remove('armed'); clearBtn.textContent = 'Clear page'; };
+clearBtn.onclick = () => {
+  if (!clearTimer) {
+    clearBtn.classList.add('armed');
+    clearBtn.textContent = perView() === 2 ? 'Click again to clear both pages' : 'Click again to clear';
+    clearTimer = setTimeout(resetClear, 3000);
+    return;
+  }
+  resetClear();
+  desk.querySelectorAll('.page .note').forEach(n => n.remove()); collect(); save();
+};
+let lastN = perView();
+addEventListener('resize', () => {
+  const n = perView();
+  if (n !== lastN) { collect(); state.spread = Math.floor(state.spread * lastN / n); lastN = n; }
+  render();
+});
+
+syncMenu(); render();
+</script>
+</body>
+</html>
