@@ -238,10 +238,13 @@
     filter: drop-shadow(0 4px 6px rgba(0,0,0,.25));
   }
   /* highlighted words: a marker band behind the letters (--a/--b set per note in placeNote) */
-  .note mark {
+  .note mark, .note [data-c] {
     color: inherit;
     background: linear-gradient(to bottom, transparent var(--a), var(--c) var(--a), var(--c) var(--b), transparent var(--b));
   }
+  /* bold / CAPS on just some of the words */
+  .note [data-b="1"] { font-weight: 700; }
+  .note [data-u="1"] { text-transform: uppercase; }
 
   /* highlighter mode: normal arrow cursor, no typing */
   body.hlmode .page, body.hlmode .note { cursor: default; }
@@ -404,6 +407,9 @@ menu.querySelectorAll('input[type=checkbox], button')
   .forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
 
 function setBold(b) {
+  // words selected inside a note? bold just those (toggles)
+  const sel = noteSelection();
+  if (sel) { styleRange(sel.el, sel.s, sel.e, 'b'); syncMenu(); return; }
   state.bold = b;
   const n = live(); if (n) { n.style.fontWeight = b ? '700' : '400'; placeNote(n); collect(); }
   syncMenu(); save();
@@ -438,6 +444,9 @@ HIGHLIGHTS.forEach(h => {
 });
 function setNoteHl(h) {
   if (h) state.pen = h;          // also the color of the 🖍 Highlight tool
+  // words selected inside a note? highlight just those (⊘ removes their highlight)
+  const sel = !hlMode && noteSelection();
+  if (sel) { styleRange(sel.el, sel.s, sel.e, 'c', h); save(); syncMenu(); return; }
   // if you're typing in a note, highlight that whole note
   const n = live();
   if (n && document.activeElement === n && !hlMode) {
@@ -812,13 +821,14 @@ document.addEventListener('mousedown', e => { if (!pop.contains(e.target)) close
 desk.addEventListener('scroll', closePop);
 addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
 
-/* ---------- word highlights inside a note ---------- */
-// Read a note's DOM as plain text plus a highlight color per character.
-// If (container, off) is given, also return that DOM point as a character index.
+/* ---------- per-letter styles inside a note: highlight, bold, CAPS ---------- */
+// Read a note's DOM as plain text plus, for every character: highlight color (cols),
+// bold (bs) and caps (us). If (container, off) is given, also return that DOM point as a character index.
 function walk(el, container, off) {
   let text = '', pos = -1;
-  const cols = [];
-  const visit = (node, c) => {
+  const cols = [], bs = [], us = [];
+  const push = (n, c, b, u) => { for (let j = 0; j < n; j++) { cols.push(c); bs.push(b); us.push(u); } };
+  const visit = (node, c, b, u) => {
     const kids = node.childNodes;
     for (let i = 0; i < kids.length; i++) {
       if (node === container && i === off) pos = text.length;
@@ -826,19 +836,33 @@ function walk(el, container, off) {
       if (ch.nodeType === 3) {
         if (ch === container) pos = text.length + off;
         text += ch.data;
-        for (let j = 0; j < ch.data.length; j++) cols.push(c);
+        push(ch.data.length, c, b, u);
       } else if (ch.nodeName === 'BR') {
-        text += '\n'; cols.push('');
+        text += '\n'; push(1, '', false, false);
       } else {
         const block = ch.nodeName === 'DIV' || ch.nodeName === 'P';
-        if (block && text && !text.endsWith('\n')) { text += '\n'; cols.push(''); }
-        visit(ch, ch.nodeName === 'MARK' ? ch.dataset.c : c);
+        if (block && text && !text.endsWith('\n')) { text += '\n'; push(1, '', false, false); }
+        const d = ch.dataset || {};
+        visit(ch,
+          d.c !== undefined ? d.c : c,
+          d.b !== undefined ? d.b === '1' : b,
+          d.u !== undefined ? d.u === '1' : u);
       }
     }
     if (node === container && off === kids.length) pos = text.length;
   };
-  visit(el, '');
-  return { text, cols, pos };
+  visit(el, '', false, false);
+  return { text, cols, bs, us, pos };
+}
+// per-character on/off -> [{s, e}] ranges
+function flagRuns(flags) {
+  const out = [];
+  flags.forEach((f, i) => {
+    if (!f) return;
+    const last = out[out.length - 1];
+    if (last && last.e === i) last.e = i + 1; else out.push({ s: i, e: i + 1 });
+  });
+  return out;
 }
 // per-character colors -> [{s, e, c}] ranges
 function runs(cols) {
@@ -850,28 +874,92 @@ function runs(cols) {
   });
   return out;
 }
-// rebuild a note's contents from text + highlight ranges
-function setContent(el, text, marks) {
+// rebuild a note's contents from text + highlight / bold / caps ranges
+function setContent(el, text, marks, bolds, ups) {
   el.textContent = '';
-  const cols = new Array(text.length).fill('');
-  (marks || []).forEach(m => { for (let i = m.s; i < Math.min(m.e, text.length); i++) cols[i] = m.c; });
-  tidySpaces(text, cols);      // also cleans up stray highlighted spaces saved before this fix
+  const n = text.length;
+  const cols = new Array(n).fill(''), bs = new Array(n).fill(false), us = new Array(n).fill(false);
+  (marks || []).forEach(m => { for (let i = m.s; i < Math.min(m.e, n); i++) cols[i] = m.c; });
+  (bolds || []).forEach(m => { for (let i = m.s; i < Math.min(m.e, n); i++) bs[i] = true; });
+  (ups || []).forEach(m => { for (let i = m.s; i < Math.min(m.e, n); i++) us[i] = true; });
+  tidySpaces(text, cols);      // also cleans up stray highlighted spaces saved before that fix
+  const same = (a, b) => cols[a] === cols[b] && bs[a] === bs[b] && us[a] === us[b];
   let i = 0;
-  while (i < text.length) {
-    let j = i; while (j < text.length && cols[j] === cols[i]) j++;
+  while (i < n) {
+    let j = i; while (j < n && same(j, i)) j++;
     const chunk = text.slice(i, j);
-    if (cols[i]) {
-      const m = document.createElement('mark');
-      m.dataset.c = cols[i]; m.style.setProperty('--c', cols[i]); m.textContent = chunk;
-      el.appendChild(m);
+    if (cols[i] || bs[i] || us[i]) {
+      const s = document.createElement('span');
+      if (cols[i]) { s.dataset.c = cols[i]; s.style.setProperty('--c', cols[i]); }
+      if (bs[i]) s.dataset.b = '1';
+      if (us[i]) s.dataset.u = '1';
+      s.textContent = chunk;
+      el.appendChild(s);
     } else el.appendChild(document.createTextNode(chunk));
     i = j;
   }
 }
+// rebuild from a walk() result (keeps every style)
+function rebuild(el, w) { setContent(el, w.text, runs(w.cols), flagRuns(w.bs), flagRuns(w.us)); }
+
+// put the text selection back at characters s..e after a rebuild
+function selectChars(el, s, e) {
+  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n = 0, node, a = null, b = null;
+  while ((node = tw.nextNode())) {
+    const len = node.data.length;
+    if (!a && s <= n + len) a = [node, s - n];
+    if (!b && e <= n + len) { b = [node, e - n]; break; }
+    n += len;
+  }
+  if (a && b) { const sel = getSelection(); sel.removeAllRanges(); const r = document.createRange(); r.setStart(...a); r.setEnd(...b); sel.addRange(r); }
+}
+
+// the selected part of a note, as character positions (null if nothing is selected)
+function noteSelection() {
+  const sel = getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) return null;
+  const r = sel.getRangeAt(0);
+  const host = r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentNode : r.commonAncestorContainer;
+  const el = host.closest && host.closest('.note');
+  if (!el || !el.isContentEditable) return null;
+  const s = walk(el, r.startContainer, r.startOffset).pos, e = walk(el, r.endContainer, r.endOffset).pos;
+  if (s < 0 || e < 0 || s === e) return null;
+  return { el, s: Math.min(s, e), e: Math.max(s, e) };
+}
+
+// style just characters s..e of a note.
+// kind 'b' (bold) or 'u' (caps): toggles — off if every letter there already has it, otherwise on.
+// kind 'c' (highlight): sets that color ('' removes it).
+function styleRange(el, s, e, kind, value) {
+  const w = walk(el);
+  // a whole-note style becomes per-letter first, so part of it can be turned off
+  if (kind === 'b' && el.style.fontWeight === '700') { w.bs.fill(true); el.style.fontWeight = '400'; }
+  if (kind === 'u' && el.style.textTransform === 'uppercase') { w.us.fill(true); el.style.textTransform = ''; }
+  if (kind === 'c' && el.dataset.hl) {
+    for (let i = 0; i < w.text.length; i++) if (!w.cols[i] && w.text[i] !== '\n') w.cols[i] = el.dataset.hl;
+    el.dataset.hl = '';
+  }
+  const letters = [];
+  for (let i = s; i < e; i++) if (/\S/.test(w.text[i])) letters.push(i);
+  if (!letters.length) return;
+  if (kind === 'c') {
+    for (let i = letters[0]; i <= letters[letters.length - 1]; i++) w.cols[i] = w.text[i] === '\n' ? '' : value;
+    tidySpaces(w.text, w.cols);
+  } else {
+    const arr = kind === 'b' ? w.bs : w.us;
+    const on = !letters.every(i => arr[i]);
+    for (let i = s; i < e; i++) arr[i] = on;
+  }
+  rebuild(el, w);
+  placeNote(el);
+  if (document.activeElement === el) selectChars(el, s, e);
+  collect(); save();
+}
 // highlight characters s..e of a note with the pen color;
 // if every letter there is already highlighted (in any color), erase instead
 function applyHighlight(el, s, e) {
-  const { text, cols } = walk(el);
+  const w = walk(el), { text, cols } = w;
   // a whole-note highlight (from the menu or Random) becomes ordinary word highlights first,
   // so the highlighter can remove it like any other
   if (el.dataset.hl) {
@@ -888,7 +976,7 @@ function applyHighlight(el, s, e) {
   // color everything between the first and last letter (so spaces between words get marked too)
   for (let i = span[0]; i <= span[span.length - 1]; i++) cols[i] = erase || text[i] === '\n' ? '' : state.pen;
   tidySpaces(text, cols);
-  setContent(el, text, runs(cols));
+  rebuild(el, w);          // keeps any bold / caps letters
   collect(); save();
 }
 
@@ -972,7 +1060,7 @@ function makeNote(t) {
   el.className = 'note';
   el.contentEditable = 'plaintext-only';
   el.spellcheck = false;
-  setContent(el, t.text, t.marks);
+  setContent(el, t.text, t.marks, t.bolds, t.ups);
   el.dataset.row = t.row; el.dataset.x = t.x; el.dataset.size = t.size || 1;
   el.dataset.hl = t.hl || '';
   fitNoteX(el);
@@ -992,7 +1080,14 @@ function makeNote(t) {
     syncMenu();
   });
   el.addEventListener('input', () => { closePop(); collect(); save(); });   // typing hides the style popup
-  el.addEventListener('keydown', e => { if (e.key === 'Escape') el.blur(); });
+  el.addEventListener('keydown', e => {
+    if (e.key === 'Escape') el.blur();
+    // Ctrl+B: bold the selected words (or the whole note if nothing is selected)
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'b' || e.key === 'B')) {
+      e.preventDefault();
+      setBold(!state.bold);
+    }
+  });
   el.addEventListener('blur', () => {
     closePop();
     if (!el.textContent.trim()) { el.remove(); collect(); save(); }
@@ -1110,11 +1205,12 @@ function onPageDown(e) {
 
 // everything about one note, as saved
 function noteData(el, idx) {
-  const { text, cols } = walk(el);
+  const { text, cols, bs, us } = walk(el);
   const t = text.replace(/\n$/, '');
   return {
     page: idx, row: +el.dataset.row, x: +el.dataset.x, size: +el.dataset.size, hl: el.dataset.hl,
     text: t, marks: runs(cols.slice(0, t.length)),
+    bolds: flagRuns(bs.slice(0, t.length)), ups: flagRuns(us.slice(0, t.length)),
     font: el.style.fontFamily, color: el.style.color, bold: el.style.fontWeight === '700',
     caps: el.style.textTransform === 'uppercase'
   };

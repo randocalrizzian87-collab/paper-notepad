@@ -14,6 +14,7 @@ A lined paper notepad for your Windows desktop. Click anywhere on the page to wr
 - **Sizes that fit the lines.** Size 1 is one line tall, size 3 is three lines, up to one giant letter per page.
 - **8 paper colors:** Yellow legal pad, White, Light blue, Pink, Mint, Lavender, Cream, Gray.
 - **7 fonts, 5 ink colors, Bold and CAPS.**
+- **Style just part of a note.** Select some words, then press **Ctrl+B** or click Bold to bold just them. Or pick a highlight color for just them.
 - **Highlighter.** Turn on Highlight, then click a word or drag across words. Click again to erase.
 - **Right-click the paper** for a quick style box: font, size, bold, caps, ink, highlight, Random and Shuffle.
 - **🎲 Random.** Every new note gets a surprise font, color, bold, caps or highlight. You choose which.
