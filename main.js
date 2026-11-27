@@ -2,6 +2,10 @@
 const { app, BrowserWindow, Menu, shell } = require('electron');
 const path = require('path');
 
+// Running from source (npm start / testing) uses its own separate storage,
+// so it can never touch the notes saved by the installed app.
+if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'Paper Notepad (dev)'));
+
 // only one copy of the app at a time (a second launch just brings the window forward)
 if (!app.requestSingleInstanceLock()) app.quit();
 

@@ -173,6 +173,27 @@
   #pop .mix button { height: 24px; font-size: 12px; }
   #pop .cap { color: #999; font-size: 12px; margin-right: 2px; }
 
+  /* ---------- delete button + undo bar ---------- */
+  #pop .danger { background: #6e2420; border-color: #a2423b; }
+  #pop .danger:hover { background: #8d2d27; }
+  #pop .delRow { display: none; }
+  #pop.forNote .delRow { display: flex; }
+  #toast {
+    position: fixed; left: 50%; bottom: 24px; z-index: 60;
+    transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+    transition: opacity .2s, transform .2s;
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px; border-radius: 10px;
+    background: var(--menu); color: var(--menu-text); font-size: 14px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  }
+  #toast.open { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  #toast button {
+    font: inherit; font-weight: 600; padding: 4px 12px; border-radius: 6px; cursor: pointer;
+    border: 1px solid #6b9cff; background: #2f4a7a; color: #fff;
+  }
+  #toast .hint { color: #999; font-size: 12px; }
+
   /* ---------- page grid ---------- */
   #grid {
     position: fixed; inset: 0; z-index: 50; display: none;
@@ -309,6 +330,9 @@
       <button id="popRnd" title="Every new note gets a random style">🎲 Random</button>
       <button id="popShuffle" title="Give this note a random style now">Shuffle this note</button>
     </div>
+    <div class="prow delRow">
+      <button id="popDelete" class="danger" title="Delete this note (you can undo)">🗑 Delete note</button>
+    </div>
     <div class="prow mix" title="What Random and Shuffle are allowed to change">
       <span class="cap">mix</span>
       <button data-k="rndFont">font</button>
@@ -318,6 +342,9 @@
       <button data-k="rndHl">highlight</button>
     </div>
   </div>
+
+  <!-- "Note deleted · Undo" bar -->
+  <div id="toast">Note deleted <button id="toastUndo">Undo</button> <span class="hint">or Ctrl+Z</span></div>
 
   <div id="grid">
     <button class="close" id="closeGrid">✕ Close</button>
@@ -741,6 +768,7 @@ document.getElementById('popSizeDown').onclick = () => setSize(state.size - 1);
 document.getElementById('popSizeUp').onclick = () => setSize(state.size + 1);
 document.getElementById('popBold').onclick = () => setBold(!state.bold);
 document.getElementById('popCaps').onclick = () => setCaps(!state.caps);
+document.getElementById('popDelete').onclick = () => { const n = live(); if (n) deleteNote(n); };
 document.getElementById('popRnd').onclick = () => { state.rnd = !state.rnd; syncMenu(); save(); };
 pop.querySelectorAll('.mix button').forEach(b => b.onclick = () => { state[b.dataset.k] = !state[b.dataset.k]; syncMenu(); save(); });
 // give the note you're in a random style right now (using the "mix" choices)
@@ -767,8 +795,9 @@ function syncPop() {
   document.getElementById('popRnd').classList.toggle('on', state.rnd);
   pop.querySelectorAll('.mix button').forEach(b => b.classList.toggle('on', !!state[b.dataset.k]));
 }
-function showPop(x, y) {
+function showPop(x, y, forNote) {
   syncPop();
+  pop.classList.toggle('forNote', !!forNote);   // the 🗑 Delete button only shows for an existing note
   pop.classList.add('open');
   const w = pop.offsetWidth, h = pop.offsetHeight;
   // just below where you clicked; flip above if there's no room, and keep it on screen
@@ -1019,10 +1048,22 @@ function startNoteDrag(el, e0) {
     el.dataset.size = size;
     placeNote(el);
   };
-  const onUp = e => {
+  const stop = () => {
     removeEventListener('mousemove', onMove);
     removeEventListener('mouseup', onUp);
     removeEventListener('wheel', onWheel, { capture: true });
+    removeEventListener('keydown', onKey, true);
+  };
+  // while you're holding the note, Delete or Backspace throws it away (Ctrl+Z brings it back)
+  const onKey = e => {
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    e.preventDefault(); e.stopPropagation();
+    stop();
+    el.classList.remove('dragging');
+    deleteNote(el);
+  };
+  const onUp = e => {
+    stop();
     if (moved) { el.classList.remove('dragging'); collect(); save(); return; }
     // just a click: start typing right where you clicked
     el.focus();
@@ -1032,6 +1073,7 @@ function startNoteDrag(el, e0) {
   addEventListener('mousemove', onMove);
   addEventListener('mouseup', onUp);
   addEventListener('wheel', onWheel, { capture: true, passive: false });
+  addEventListener('keydown', onKey, true);
 }
 
 // right-click: start a note there (or pick the note you right-clicked) and open the style popup
@@ -1039,7 +1081,7 @@ function onPageContext(e) {
   e.preventDefault();                       // no browser right-click menu
   if (hlMode) return;
   const n = e.target.closest('.note');
-  if (n) { n.focus(); showPop(e.clientX, e.clientY); return; }
+  if (n) { n.focus(); showPop(e.clientX, e.clientY, true); return; }
   onPageDown(e);
 }
 
@@ -1066,22 +1108,74 @@ function onPageDown(e) {
   if (e.type === 'contextmenu') showPop(e.clientX, e.clientY);
 }
 
+// everything about one note, as saved
+function noteData(el, idx) {
+  const { text, cols } = walk(el);
+  const t = text.replace(/\n$/, '');
+  return {
+    page: idx, row: +el.dataset.row, x: +el.dataset.x, size: +el.dataset.size, hl: el.dataset.hl,
+    text: t, marks: runs(cols.slice(0, t.length)),
+    font: el.style.fontFamily, color: el.style.color, bold: el.style.fontWeight === '700',
+    caps: el.style.textTransform === 'uppercase'
+  };
+}
+
+/* ---------- deleting notes (with undo) ---------- */
+const trash = [];          // recently deleted notes, newest last
+const toast = document.getElementById('toast');
+let toastTimer = null;
+function deleteNote(el) {
+  const page = el.parentNode;
+  if (!page || !page.classList.contains('page')) return;
+  const data = noteData(el, +page.dataset.idx);
+  closePop();
+  if (data.text.trim()) { trash.push(data); if (trash.length > 30) trash.shift(); }
+  el.remove();
+  if (lastNote === el) lastNote = null;
+  collect(); save();
+  if (data.text.trim()) showToast();
+}
+function undoDelete() {
+  const data = trash.pop();
+  if (!data) return;
+  const page = [...spread.querySelectorAll('.page')].find(p => +p.dataset.idx === data.page);
+  if (page) {
+    // its page is on screen: put it straight back
+    page.appendChild(makeNote(data));
+    collect();
+  } else {
+    // jump to its page (save what's on screen first, then add it to that page's notes)
+    collect();
+    state.notes.push(data);
+    state.spread = Math.floor(data.page / perView());
+    render();
+  }
+  save();
+  hideToast();
+}
+function showToast() {
+  toast.classList.add('open');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 6000);
+}
+function hideToast() { toast.classList.remove('open'); }
+document.getElementById('toastUndo').onclick = undoDelete;
+document.getElementById('toastUndo').onmousedown = e => e.preventDefault();
+// Ctrl+Z brings back the last deleted note (while you're typing in a note, Ctrl+Z undoes typing as usual)
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey && (e.key === 'z' || e.key === 'Z'))) return;
+  const a = document.activeElement;
+  if (a && a.isContentEditable) return;
+  if (trash.length) { e.preventDefault(); undoDelete(); }
+});
+
 // read every note on screen back into state
 function collect() {
   const shown = new Set();
   const fresh = [];
   desk.querySelectorAll('.page').forEach(p => {
     const idx = +p.dataset.idx; shown.add(idx);
-    p.querySelectorAll('.note').forEach(el => {
-      const { text, cols } = walk(el);
-      const t = text.replace(/\n$/, '');
-      fresh.push({
-        page: idx, row: +el.dataset.row, x: +el.dataset.x, size: +el.dataset.size, hl: el.dataset.hl,
-        text: t, marks: runs(cols.slice(0, t.length)),
-        font: el.style.fontFamily, color: el.style.color, bold: el.style.fontWeight === '700',
-        caps: el.style.textTransform === 'uppercase'
-      });
-    });
+    p.querySelectorAll('.note').forEach(el => fresh.push(noteData(el, idx)));
   });
   if (!shown.size) return;
   state.notes = state.notes.filter(t => !shown.has(t.page)).concat(fresh.filter(t => t.text.trim()));

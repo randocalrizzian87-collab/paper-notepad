@@ -8,6 +8,7 @@ A lined paper notepad for your Windows desktop. Click anywhere on the page to wr
 
 - **Write anywhere.** Click any spot on the page to start typing. The text sits right on the nearest line.
 - **Drag notes around.** Press and drag a note to move it. It snaps to the lines, and can hop to the other page. While you're holding it, scroll the mouse wheel to make it bigger or smaller.
+- **Quick delete.** Right-click a note and choose 🗑 Delete note, or grab a note and press Delete. Changed your mind? Click **Undo** or press Ctrl+Z.
 - **Fills your screen.** The pages stretch edge to edge, with no wasted space.
 - **One or two pages.** A full-screen window shows two pages side by side, and a half-screen window shows one.
 - **Sizes that fit the lines.** Size 1 is one line tall, size 3 is three lines, up to one giant letter per page.
